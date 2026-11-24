@@ -1,5 +1,8 @@
-# 日本語文字起こしの精度・速度を GitHub の Mac で測る（手動実行）。
+# 日本語文字起こしの精度・速度を Mac で測る（手動実行）。
 # 「Actions」→「STT benchmark」→「Run workflow」。結果は実行結果ページの Summary に表で出る。
+# 1 回 13〜43 分かかり、GitHub の Mac は Linux の約 10 倍の料金なので、PR ごとの自動実行はやめた。
+# 文字起こしの処理を変えた PR では、マージ前に手動で 1 回動かす。
+# 実行先は build-macos-dmg.yml と同じく変数 MAC_RUNNER で切り替える。
 name: STT benchmark
 
 on:
@@ -13,16 +16,10 @@ on:
         description: "改善前の処理とも比較する"
         type: boolean
         default: true
-  # 文字起こし処理を変更した PR では自動で測る
-  pull_request:
-    paths:
-      - "src/speech_summarizer_ai/stt/**"
-      - "src/speech_summarizer_ai/settings/stt.py"
-      - "scripts/stt_benchmark.py"
 
 jobs:
   bench:
-    runs-on: macos-latest
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
