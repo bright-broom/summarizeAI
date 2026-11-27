@@ -96,12 +96,15 @@ jobs:
       - name: E2E test of automatic update
         run: ./scripts/e2e_update_test.sh "dist/Speech Summarizer AI.app"
 
+      # DMG は 1 個 約 220MB。既定の 90 日保持だと数回のビルドで無料枠（0.5GB）を超えるので、
+      # 動作確認に使う 3 日だけ残す。配布用の DMG は Release の添付ファイルに残る（Actions の容量には数えない）。
       - name: Upload DMG
         uses: actions/upload-artifact@v4
         with:
           name: SpeechSummarizerAI-macOS-dmg
           path: dist/*.dmg
           if-no-files-found: error
+          retention-days: 3
 
       - name: Write release notes
         if: env.RELEASE_TAG != ''
