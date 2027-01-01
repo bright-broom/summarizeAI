@@ -19,7 +19,7 @@ _SKIP_KEY = "update/skipped_version"
 class UpdateController(QObject):
     """起動時と定期的に更新を確認し、ユーザーの同意のうえで更新・再起動する。"""
 
-    _checked = Signal(object, bool)          # (UpdateInfo | None, manual)
+    _checked = Signal(object, bool, bool)    # (UpdateInfo | None, manual, failed)
     _progress = Signal(int, int)
     _prepared = Signal(object, object, str)  # (new_app, work_dir, error)
 
@@ -65,13 +65,17 @@ class UpdateController(QObject):
 
     # ------------------------------------------------------------------ 確認
     def check(self, *, manual: bool) -> None:
-        if self._busy:
+        # 確認中・案内の表示中・更新の途中は重ねて確認しない（ダイアログが二重に出るため）
+        if self._busy or self._pending is not None or self._dialog is not None:
             return
         self._busy = True
 
         def run() -> None:
-            info = updater.check_for_update()
-            self._checked.emit(info, manual)
+            try:
+                info, failed = updater.check_for_update(raise_errors=True), False
+            except Exception:  # noqa: BLE001 - 内容は updater がログに出す
+                info, failed = None, True
+            self._checked.emit(info, manual, failed)
 
         threading.Thread(target=run, name="UpdateCheck", daemon=True).start()
 
@@ -79,8 +83,23 @@ class UpdateController(QObject):
         fn = getattr(self._overlay, "_message_parent", None)
         return fn() if callable(fn) else None
 
-    def _on_checked(self, info: updater.UpdateInfo | None, manual: bool) -> None:
-        self._busy = False
+    def _on_checked(self, info: updater.UpdateInfo | None, manual: bool, failed: bool) -> None:
+        try:
+            self._show_check_result(info, manual, failed)
+        finally:
+            self._busy = False
+
+    def _show_check_result(
+        self, info: updater.UpdateInfo | None, manual: bool, failed: bool
+    ) -> None:
+        if failed:
+            if manual:
+                QMessageBox.warning(
+                    self._parent(), "アップデート",
+                    "新しいバージョンを確認できませんでした。\n"
+                    "インターネット接続を確認して、もう一度お試しください。",
+                )
+            return
         if info is None:
             if manual:
                 QMessageBox.information(
@@ -172,7 +191,7 @@ class UpdateController(QObject):
         threading.Thread(target=run, name="UpdateDownload", daemon=True).start()
 
     def _on_progress(self, done: int, total: int) -> None:
-        if self._dialog is None:
+        if self._dialog is None or self._cancel.is_set():
             return
         if total > 0:
             self._dialog.setMaximum(100)
@@ -184,12 +203,19 @@ class UpdateController(QObject):
             self._dialog.setLabelText("新しいバージョンを準備しています…")
 
     def _on_prepared(self, new_app: Path | None, work: Path | None, error: str) -> None:
+        cancelled = self._cancel.is_set()
         if self._dialog is not None:
+            # close() も canceled を発火するため、利用者のキャンセルと区別できるよう止めておく
+            self._dialog.blockSignals(True)
             self._dialog.close()
+            self._dialog.deleteLater()
             self._dialog = None
+        if cancelled:
+            if work is not None:
+                shutil.rmtree(work, ignore_errors=True)
+            return
         if error or new_app is None or work is None:
-            if not self._cancel.is_set():
-                QMessageBox.warning(self._parent(), "アップデート", f"更新できませんでした。\n{error}")
+            QMessageBox.warning(self._parent(), "アップデート", f"更新できませんでした。\n{error}")
             return
         if self._app_is_busy():
             # ダウンロード中に録音が始まった場合は、今回は入れ替えない

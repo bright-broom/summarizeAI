@@ -15,10 +15,14 @@ macOS には WASAPI ループバックが無いため、PC 再生音は **BlackH
 from __future__ import annotations
 
 import os
+import time
 from typing import Any
 
 paInt16 = 8  # PyAudio の定数値に合わせる（backend からは識別子としてのみ使用）
 paWASAPI = 13
+
+# 入力がこの秒数まったく届かなければ、デバイスが外れたとみなす。
+_READ_TIMEOUT_SECONDS = 3.0
 
 _LOOPBACK_NAME_HINTS = ("blackhole", "loopback", "soundflower")
 
@@ -68,10 +72,26 @@ class _InputStream:
         self._stream.start()
 
     def read(self, num_frames: int, exception_on_overflow: bool = True) -> bytes:
-        data, overflowed = self._stream.read(int(num_frames))
-        if overflowed and exception_on_overflow:
-            raise OSError("Input overflowed")
-        return bytes(data)
+        # PortAudio の read は、録音中にデバイスが外れると戻ってこないことがある。
+        # 届いている分だけを読み、しばらく何も届かなければエラーにする。
+        need = int(num_frames)
+        parts: list[bytes] = []
+        deadline = time.monotonic() + _READ_TIMEOUT_SECONDS
+        while need > 0:
+            avail = self.get_read_available()
+            if avail <= 0:
+                if time.monotonic() >= deadline:
+                    raise OSError("マイクから音声が届きません")
+                time.sleep(0.002)
+                continue
+            n = min(avail, need)
+            data, overflowed = self._stream.read(n)
+            if overflowed and exception_on_overflow:
+                raise OSError("Input overflowed")
+            parts.append(bytes(data))
+            need -= n
+            deadline = time.monotonic() + _READ_TIMEOUT_SECONDS
+        return b"".join(parts)
 
     def get_read_available(self) -> int:
         return int(self._stream.read_available)
@@ -92,6 +112,16 @@ class PyAudio:
 
     def __init__(self) -> None:
         self._sd = _sd()
+        # PortAudio は初期化した時点のデバイス一覧を使い続ける。起動後に接続したマイクや
+        # 変更した既定デバイスを反映するため、録音のたびに読み直す（録音は同時に 1 つだけ）。
+        try:
+            self._sd._terminate()
+        except Exception:  # noqa: BLE001 - 未初期化なら不要
+            pass
+        try:
+            self._sd._initialize()
+        except AttributeError:
+            pass
 
     def _devices(self) -> list[dict[str, Any]]:
         return list(self._sd.query_devices())

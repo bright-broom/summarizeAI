@@ -90,9 +90,9 @@ stateDiagram-v2
     [*] --> 録音中: ● 録音開始
     録音中 --> 要約中: ■ 停止（文字起こしあり）
     録音中 --> 要約済み: ■ 停止（文字起こしなし）
-    録音中 --> 要約できませんでした: 録音エラー
+    録音中 --> 要約できませんでした: 録音エラー・途中で終了
     要約中 --> 要約済み: 要約が完成
-    要約中 --> 要約できませんでした: AI モデルのエラー
+    要約中 --> 要約できませんでした: AI モデルのエラー・途中で終了
     要約できませんでした --> 要約中: 「再要約」
     要約済み --> [*]
 ```
@@ -103,7 +103,7 @@ stateDiagram-v2
 
 ## Mac で使う（DMG からインストール）
 
-Apple Silicon（M1 以降）の Mac 向けです。Intel Mac は [Intel Mac の場合](#intel-mac-の場合) を参照してください。
+Apple Silicon（M1 以降）・macOS 14 以降の Mac 向けです。Intel Mac は [Intel Mac の場合](#intel-mac-の場合) を参照してください。
 
 ### 1. DMG をダウンロード
 
@@ -112,7 +112,7 @@ Apple Silicon（M1 以降）の Mac 向けです。Intel Mac は [Intel Mac の�
 - 公開ページに目的の版が無い場合は、[このリポジトリの Releases](https://github.com/bright-broom/summarizeAI/releases/latest) から取得できます（非公開のため閲覧権限のある GitHub アカウントでのログインが必要）。
 - 過去の版は [Releases 一覧](https://github.com/bright-broom/summarizeAI-releases/releases) にあります。
 - 一度インストールすれば、以降の版は[アプリ内で自動更新](#アップデート)されます（v0.1.2 以降）。
-- リリース前の開発版を試す場合は、「Actions」タブ →「Build macOS DMG」→ 成功した実行 → ページ下部の **Artifacts** から取得できます（保存期間 90 日）。
+- リリース前の開発版を試す場合は、「Actions」タブ →「Build macOS DMG」→ 成功した実行 → ページ下部の **Artifacts** から取得できます（保存期間 3 日）。
 
 ### 2. インストールと初回起動
 
@@ -254,7 +254,7 @@ flowchart LR
 | 内容 | 場所 |
 | --- | --- |
 | 会議データ・文字起こし・要約・AI モデル | `~/Library/Application Support/WEEL/SpeechSummarizerAI/` |
-| 動作ログ（不具合調査用） | `~/Library/Logs/SpeechSummarizerAI.log` |
+| 動作ログ（不具合調査用。会議の内容は書き込みません） | `~/Library/Logs/SpeechSummarizerAI.log` |
 
 アンインストールはアプリをゴミ箱へ入れ、必要なら上記のフォルダも削除します。
 

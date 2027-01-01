@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import importlib.util
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -124,6 +125,36 @@ def _prepare_windows_pyside_dlls() -> None:
         ctypes.WinDLL(os.fspath(icuuc))
 
 
+_LOG_MAX_BYTES = 5_000_000
+_LOG_KEEP_BYTES = 1_000_000
+# v0.1.2 までは文字起こしの本文をログに書いていた。残っていれば起動時に消す。
+_LOG_TRANSCRIPT_LINE = re.compile(rb"^(?:\[STT \d+:\d\d:\d\d\] (?!\d+ \xe6\x96\x87\xe5\xad\x97$)|  (?:head|tail)=)")
+
+
+def _tidy_log_file(path: Path) -> None:
+    """ログが増え続けないよう末尾だけを残し、過去の版が書いた会議の内容を取り除く。
+
+    Args:
+        path: ログファイル。
+
+    Returns:
+        None
+    """
+    try:
+        data = path.read_bytes()
+        kept = data
+        if len(kept) > _LOG_MAX_BYTES:
+            kept = kept[-_LOG_KEEP_BYTES:].split(b"\n", 1)[-1]
+        kept = b"".join(
+            ln for ln in kept.splitlines(keepends=True)
+            if not _LOG_TRANSCRIPT_LINE.match(ln.rstrip(b"\r\n"))
+        )
+        if kept != data:
+            path.write_bytes(kept)
+    except OSError:
+        pass
+
+
 def _redirect_output_when_bundled() -> None:
     """macOS の .app（PyInstaller）起動時、標準出力をログファイルへ向ける。
 
@@ -138,6 +169,7 @@ def _redirect_output_when_bundled() -> None:
     try:
         log_dir = Path.home() / "Library" / "Logs"
         log_dir.mkdir(parents=True, exist_ok=True)
+        _tidy_log_file(log_dir / "SpeechSummarizerAI.log")
         f = open(  # noqa: SIM115 - プロセス終了まで開いたままにする
             log_dir / "SpeechSummarizerAI.log", "a", encoding="utf-8", buffering=1
         )
@@ -285,6 +317,7 @@ def main() -> int:
         return 1
 
     meetings_db.ensure_database(root)
+    meetings_db.recover_interrupted_meetings(root)
 
     from speech_summarizer_ai.ui.recording_overlay import RecordingOverlay
 

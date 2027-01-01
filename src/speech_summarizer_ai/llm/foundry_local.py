@@ -265,15 +265,16 @@ def _dedupe_consecutive_sentences(text: str) -> str:
     Returns:
         str: 連続重複を除いたテキスト。
     """
-    sents = _split_sentences_ja(text)
-    if len(sents) < 2:
-        return text.strip()
-    deduped: list[str] = []
-    for s in sents:
-        if deduped and deduped[-1] == s:
+    # 段落の改行や短い文を落とさないよう、文の後ろの空白・改行も含めて分割する
+    pieces = re.findall(r".+?(?:[。．!?？！]+\s*|$)", text.strip(), flags=re.DOTALL)
+    out: list[str] = []
+    for p in pieces:
+        if out and out[-1].strip() == p.strip():
+            if "\n" in p[len(p.rstrip()) :]:
+                out[-1] = p  # 段落の区切りは残す
             continue
-        deduped.append(s)
-    return "".join(deduped)
+        out.append(p)
+    return "".join(out).strip()
 
 
 def _strip_incomplete_trailing_sentence(text: str) -> str:
@@ -1543,30 +1544,14 @@ class FoundryLocalSummarizer:
                 raw_text = _streaming_chat_aggregate(client, extract_messages)
             except Exception as exc:  # noqa: BLE001
                 print(f"[map-reduce] extract error chunk {idx + 1}: {exc}", flush=True)
-                extracts.append(
-                    ChunkExtract(
-                        chunk_index=idx,
-                        chunk_title=f"チャンク {idx + 1}",
-                        purpose_summary="",
-                        main_topics=[],
-                        decisions=[],
-                        action_items=[],
-                        open_issues=[],
-                        risks=[],
-                        key_facts=[],
-                        key_quotes=[],
-                    )
-                )
-                continue
+                raw_text = ""
 
             parsed = _parse_json_from_llm_output(raw_text)
             if not parsed:
-                tail = raw_text[-200:] if len(raw_text) > 200 else raw_text
+                # 会議の内容を含むため、出力の中身はログに残さない
                 print(
                     f"[map-reduce] JSON parse failed chunk {idx + 1} "
-                    f"(len chars={len(raw_text)}):\n"
-                    f"  head={raw_text[:160]!r}\n"
-                    f"  tail={tail!r}",
+                    f"(len chars={len(raw_text)})",
                     flush=True,
                 )
                 client.settings.max_tokens = (
@@ -1601,6 +1586,10 @@ class FoundryLocalSummarizer:
                     f"[map-reduce] JSON still empty after retry chunk {idx + 1}.",
                     flush=True,
                 )
+                if total > 1:
+                    # この区間だけ要約から抜け落ちないよう、普通の文章で要約したものを使う
+                    # （1 区間だけのときは、下の一括要約へのフォールバックが同じ役目をする）
+                    parsed = {"key_facts": [self.summarize_transcript(chunk).text]}
             extracts.append(_chunk_extract_from_dict(idx, parsed))
 
         # ── Phase 2: Merge（種類別統合・重複排除）─────────────────
@@ -1616,7 +1605,7 @@ class FoundryLocalSummarizer:
             )
             fb = self.summarize_transcript(raw)
             return SummarizeResult(
-                text=_finalize_refine_segment(fb.text),
+                text=_finalize_refine_segment(fb.text) or fb.text.strip(),
                 model_alias=self._model_alias,
             )
 
@@ -1647,7 +1636,7 @@ class FoundryLocalSummarizer:
                 flush=True,
             )
             fb = self.summarize_transcript(raw)
-            final_text = _finalize_refine_segment(fb.text)
+            final_text = _finalize_refine_segment(fb.text) or fb.text.strip()
 
         return SummarizeResult(text=final_text, model_alias=self._model_alias)
 

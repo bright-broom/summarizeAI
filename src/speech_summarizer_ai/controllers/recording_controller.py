@@ -56,6 +56,8 @@ class RecordingController(QObject):
     _stt_utterance_for_db = Signal(str, str, int)
     #: 内部。``(session_gen,)`` STT 終了。
     _stt_session_finished = Signal(int)
+    #: 内部。``(session_gen,)`` 録音スレッド終了（停止操作によらない終了の検知用）。
+    _record_worker_finished = Signal(int)
 
     _WINDOW_TITLE = "Speech Summarizer AI"
 
@@ -76,6 +78,7 @@ class RecordingController(QObject):
         self._record_thread: threading.Thread | None = None
         self._session_audio_path: Path | None = None
         self._record_error: str | None = None
+        self._stt_error: str | None = None
 
         self._live_queue: queue.Queue | None = None
         self._stt_thread: threading.Thread | None = None
@@ -93,6 +96,7 @@ class RecordingController(QObject):
 
         self._stt_utterance_for_db.connect(self._persist_stt_line)
         self._stt_session_finished.connect(self._on_stt_worker_finished)
+        self._record_worker_finished.connect(self._on_record_worker_finished)
         self.meeting_summarization_finished.connect(self._release_post_stop_pipeline)
 
     @property
@@ -205,7 +209,9 @@ class RecordingController(QObject):
             return self._live_stt_folder_name
 
     def _emit_stt_text(self, text: str, t0_sec: float) -> None:
-        """STT ワーカースレッドから呼ばれ、認識文をコンソールへ出し DB 追記用シグナルを送る。
+        """STT ワーカースレッドから呼ばれ、DB 追記用シグナルを送る。
+
+        会議の内容がログファイルに残らないよう、本文は出力しない（文字数だけ記録する）。
 
         全文トランスクリプトはメモリに保持せず、行単位で SQLite に追記する。
         空文字は無視する。録音中の meeting_id が無い場合はシグナルを送らない。
@@ -221,7 +227,7 @@ class RecordingController(QObject):
         tx = text.strip()
         if not tx:
             return
-        print(f"[STT {ts}] {tx}", flush=True)
+        print(f"[STT {ts}] {len(tx)} 文字", flush=True)
         mid = self._recording_meeting_id
         if mid is None:
             return
@@ -248,7 +254,7 @@ class RecordingController(QObject):
         self.live_transcript_line_saved.emit(meeting_id, ts, text)
 
     def _emit_stt_error(self, msg: str) -> None:
-        """STT ワーカーからの致命的エラーメッセージを標準エラーへ出力する。
+        """STT ワーカーからのエラーを標準エラーへ出力し、終了時の案内用に控える。
 
         Args:
             msg: 出力するメッセージ。
@@ -256,6 +262,7 @@ class RecordingController(QObject):
         Returns:
             None
         """
+        self._stt_error = msg
         print(msg, file=sys.stderr, flush=True)
 
     def _stt_worker_entry(self, session_gen: int) -> None:
@@ -283,6 +290,8 @@ class RecordingController(QObject):
                 emit_text=self._emit_stt_text,
                 emit_error=self._emit_stt_error,
             )
+        except Exception as e:  # noqa: BLE001 - 異常終了もメインスレッドで案内する
+            self._emit_stt_error(f"文字起こしエラー: {e}")
         finally:
             self._stt_session_finished.emit(session_gen)
 
@@ -310,11 +319,19 @@ class RecordingController(QObject):
                 flush=True,
             )
             return
+        died_while_recording = self._record_thread is not None
+        if died_while_recording:
+            # 文字起こしが先に終わった = モデルを開けない等の異常。録音だけ続けても何も残らないので止める。
+            self._stop_recording()
         self._stt_thread = None
         self._stt_stop_event = None
         self._live_queue = None
         stt_done_mid = self._recording_meeting_id
         self._recording_meeting_id = None
+        stt_error, self._stt_error = self._stt_error, None
+        warning = self._mark_failed_if_stt_broken(
+            stt_done_mid, stt_error, died_while_recording
+        )
         self.idle_title_should_update.emit(False)
         if stt_done_mid is not None:
             QTimer.singleShot(
@@ -327,6 +344,63 @@ class RecordingController(QObject):
                 flush=True,
             )
             self._set_post_stop_pipeline_active(False)
+        if warning:
+            self.message_warning_requested.emit("文字起こし", warning)
+
+    def _mark_failed_if_stt_broken(
+        self, meeting_id: int | None, error: str | None, died_while_recording: bool
+    ) -> str | None:
+        """文字起こしが異常終了した録音を FAILED にし、利用者向けの警告文を返す。
+
+        Args:
+            meeting_id: 対象の商談 ID。
+            error: STT ワーカーが最後に報告したエラー。無ければ ``None``。
+            died_while_recording: 録音中に文字起こしが終了したか。
+
+        Returns:
+            str | None: 表示する警告文。異常でなければ ``None``。
+        """
+        if meeting_id is None or not (error or died_while_recording):
+            return None
+        rec = meetings_db.get_meeting(self._save_dir, meeting_id)
+        if rec is None:
+            return None
+        if rec.transcript_lines and not died_while_recording:
+            return None  # 一部の発話だけの失敗。残りの文字起こしで要約する
+        already_failed = rec.progress_status == ProgressStatus.FAILED
+        meetings_db.update_meeting_progress_status(
+            self._save_dir, meeting_id, ProgressStatus.FAILED
+        )
+        if already_failed:
+            return None  # 録音エラーとして案内済み
+        head = (
+            "文字起こしを続けられなくなったため、録音を停止しました。"
+            if died_while_recording
+            else "文字起こしに失敗しました。"
+        )
+        return (
+            f"{head}\n一覧の「文字起こし精度」を変えて、もう一度お試しください。"
+            f"\n\n詳細: {error or '不明なエラー'}"
+        )
+
+    def _on_record_worker_finished(self, session_gen: int) -> None:
+        """停止操作をしていないのに録音スレッドが終わったとき、録音を終了して知らせる。
+
+        マイクを開けない・録音中に外れた場合に、録れていないまま「録音中」を表示し続けないため。
+
+        Args:
+            session_gen: その録音の世代番号。
+
+        Returns:
+            None
+        """
+        if (
+            session_gen != self._stt_finish_generation
+            or self._record_thread is None
+            or self._stop_event.is_set()
+        ):
+            return
+        self._stop_recording()
 
     def _queue_post_stt_summarization(self, meeting_id: int) -> None:
         """文字起こし完了後に要約処理を開始する（メインスレッド）。
@@ -357,14 +431,15 @@ class RecordingController(QObject):
                 f"[summarize] meeting_id={meeting_id}: DB に行がありません; 要約を中止",
                 flush=True,
             )
-            self._set_post_stop_pipeline_active(False)
+            self.meeting_summarization_finished.emit(meeting_id)
             return
         if rec.progress_status == ProgressStatus.FAILED:
             print(
                 f"[summarize] meeting_id={meeting_id}: progress_status が FAILED のため要約しません",
                 flush=True,
             )
-            self._set_post_stop_pipeline_active(False)
+            # 一覧のバッジ（録音中 → 失敗）も更新されるよう、完了シグナルで知らせる
+            self.meeting_summarization_finished.emit(meeting_id)
             return
         lines = rec.transcript_lines
         if not lines:
@@ -483,6 +558,9 @@ class RecordingController(QObject):
                 outcome = summarize_meeting_from_paragraphs(
                     self._save_dir, meeting_id, summarizer
                 )
+                if not outcome.summary.strip():
+                    # 「要約済み・本文なし」にすると再要約できなくなる
+                    raise RuntimeError("AI の出力が空でした")
                 meetings_db.update_meeting_summary(
                     self._save_dir, meeting_id, outcome.summary
                 )
@@ -572,10 +650,13 @@ class RecordingController(QObject):
         self._post_stop_pipeline_active = active
         self.post_stop_pipeline_changed.emit(active)
 
-    def _record_worker(self) -> None:
+    def _record_worker(self, session_gen: int) -> None:
         """録音スレッドのエントリポイント。``audio_backend.run_recording_session`` を実行する。
 
         録音ファイルが有効なときは ``wave`` でチャンク単位ストリーミング書き込みする。
+
+        Args:
+            session_gen: この録音の世代番号。終了時に ``_record_worker_finished`` で通知する。
 
         Returns:
             None
@@ -615,13 +696,17 @@ class RecordingController(QObject):
                 live_mono_chunk_callback=live_cb,
                 recording_pcm_sink=pcm_sink,
             )
+        except Exception as e:  # noqa: BLE001 - 理由を画面に出すため必ず控える
+            print(f"[audio] 録音エラー: {e}", file=sys.stderr, flush=True)
+            slot[0] = str(e) or type(e).__name__
         finally:
             if wav_out is not None:
                 try:
                     wav_out.close()
                 except Exception:  # noqa: BLE001
                     pass
-        self._record_error = slot[0]
+            self._record_error = slot[0]
+            self._record_worker_finished.emit(session_gen)
 
     def toggle_recording(self) -> None:
         """録音を開始するか、実行中なら停止して WAV 保存まで行う。
@@ -663,6 +748,8 @@ class RecordingController(QObject):
                 self._session_audio_path = None
             self._stop_event.clear()
             self._input_level = 0.0
+            self._record_error = None
+            self._stt_error = None
             self._live_queue = queue.Queue()
             self._stt_stop_event = threading.Event()
             self._stt_finish_generation += 1
@@ -675,21 +762,32 @@ class RecordingController(QObject):
             self._stt_thread.start()
             self._record_thread = threading.Thread(
                 target=self._record_worker,
+                args=(session_gen,),
                 name="AudioCapture",
                 daemon=True,
             )
             self._record_thread.start()
             self.recording_state_changed.emit(True)
         else:
-            self._set_post_stop_pipeline_active(True)
-            self.recording_state_changed.emit(False)
-            self._stop_event.set()
-            self._record_thread.join(timeout=30.0)
-            self._record_thread = None
-            if self._stt_stop_event is not None:
-                self._stt_stop_event.set()
-            self.idle_title_should_update.emit(self.is_stt_worker_alive())
-            self._finalize_recording_session()
+            self._stop_recording()
+
+    def _stop_recording(self) -> None:
+        """録音を停止し、残りの文字起こし・要約へ進める（停止操作と異常時の自動停止で共用）。
+
+        Returns:
+            None
+        """
+        if self._record_thread is None:
+            return
+        self._set_post_stop_pipeline_active(True)
+        self.recording_state_changed.emit(False)
+        self._stop_event.set()
+        self._record_thread.join(timeout=30.0)
+        self._record_thread = None
+        if self._stt_stop_event is not None:
+            self._stt_stop_event.set()
+        self.idle_title_should_update.emit(self.is_stt_worker_alive())
+        self._finalize_recording_session()
 
     def _apply_meeting_status_after_wav(self, *, saved: bool, err: str | None) -> None:
         """WAV 保存の結果を meetings の ``progress_status`` に反映する。
@@ -723,8 +821,14 @@ class RecordingController(QObject):
         err = self._record_error
         self._record_error = None
         if err:
-            self.message_warning_requested.emit("録音", err)
+            # 警告はモーダルで、表示中も STT 完了などの処理が進む。状態は先に確定させる。
             self._apply_meeting_status_after_wav(saved=False, err=err)
+            self.message_warning_requested.emit(
+                "録音",
+                "録音できなかったため停止しました。\n"
+                "マイクの接続と、システム設定のマイクの許可を確認してください。\n\n"
+                f"詳細: {err}",
+            )
             return
         if not config.SAVE_RECORDED_AUDIO_TO_FILE:
             self._apply_meeting_status_after_wav(saved=True, err=None)
@@ -735,13 +839,13 @@ class RecordingController(QObject):
             and path.is_file()
             and path.stat().st_size > 44  # RIFF WAV ヘッダより大きい
         )
+        self._apply_meeting_status_after_wav(saved=saved, err=None)
         if not saved:
             self.message_warning_requested.emit(
                 "録音",
                 "音声ファイルがほぼ空か作成されませんでした。\n"
                 "マイクのアプリ権限（設定）や、既定の録音デバイスを確認してください。",
             )
-        self._apply_meeting_status_after_wav(saved=saved, err=None)
 
     def shutdown_for_quit(self) -> None:
         """終了処理用に録音と STT を停止し、関連する状態を片付ける。
