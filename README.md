@@ -16,6 +16,18 @@ Speech Summarizer AI は、「録音 + リアルタイム文字起こし + AI �
 どのアプリを前面に開いていても、キーを 1 回押すだけで録音開始（リアルタイム文字起こしも同時に開始）、もう一度押せば録音停止と同時に AI 要約が自動的に始まります。Teams や Zoom、ブラウザの会議画面を最前面に保ったまま、物理キーひとつで「録る → 書き起こす → まとめる」が完結します（Mac ではキーボードショートカットで同じことができます。[後述](#録音をキーボードショートカットで操作する)）。
 
 
+## Web 版
+
+**[summarize.bright-broom.com](https://summarize.bright-broom.com/)** で、インストールせずに使えます。録音・文字起こし・要約をすべてブラウザの中で行い、音声も文字も送信しません。要約には、パソコンの Chrome か Edge が必要です。
+
+コードは [`web/`](web/)（Vite・React・TypeScript、AI は Transformers.js と WebGPU）にあります。
+
+```bash
+cd web && npm ci && npm run dev
+```
+
+公開は `npm run deploy`（Cloudflare Workers の静的アセット）です。
+
 ## 仕組み（全体像）
 
 ```mermaid
