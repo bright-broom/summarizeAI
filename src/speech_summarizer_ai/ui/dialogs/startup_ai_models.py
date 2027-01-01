@@ -9,6 +9,7 @@ LLM 取得ダイアログの要否は **3 ステップのファイル存在確�
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
@@ -143,6 +144,15 @@ def _needs_foundry_llm_download_at_startup(project_root: Path) -> bool:
     if paths.foundry_llm_model_onnx_present(project_root, resolved_id):
         return False
     return foundry_sdk_importable()
+
+
+def _exit_process_now() -> None:
+    """取得を中断してアプリを即座に終了する（途中のファイルは次回の起動で続きから取得する）。
+
+    ダウンロード中のスレッドは外から止められず、待つと画面が固まったままになるため。
+    """
+    sys.stdout.flush()
+    os._exit(0)
 
 
 class _StartupModelsWorker(QObject):
@@ -358,6 +368,38 @@ class StartupModelsSetupDialog(QDialog):
         self._thread: QThread | None = None
         self._worker: _StartupModelsWorker | None = None
         self._in_llm_phase = False
+        self._aborted = False
+
+    def _confirm_abort(self) -> bool:
+        """取得を中断して終了してよいか確認する。
+
+        Returns:
+            bool: 終了するなら ``True``。
+        """
+        mb = QMessageBox(self)
+        mb.setIcon(QMessageBox.Icon.Question)
+        mb.setWindowTitle("ダウンロードの中断")
+        mb.setText("ダウンロードを中断して終了しますか？")
+        mb.setInformativeText("次に起動したとき、続きからダウンロードします。")
+        b_quit = mb.addButton("中断して終了", QMessageBox.ButtonRole.DestructiveRole)
+        b_stay = mb.addButton("続ける", QMessageBox.ButtonRole.RejectRole)
+        mb.setDefaultButton(b_stay)
+        mb.exec()
+        return mb.clickedButton() is b_quit
+
+    def reject(self) -> None:
+        """Esc・閉じるボタン。取得中なら確認してから閉じる。
+
+        Returns:
+            None
+        """
+        if self._thread is not None and self._thread.isRunning():
+            if not self._confirm_abort():
+                return
+            if not self.isVisible():
+                return  # 確認中に取得が終わって閉じた
+            self._aborted = True
+        super().reject()
 
     def start_and_exec(self) -> bool:
         """ダウンロードを開始し、終了までイベントループで待つ。
@@ -430,6 +472,8 @@ class StartupModelsSetupDialog(QDialog):
         self.show()
         self._thread.start()
         result = self.exec()
+        if self._aborted:
+            _exit_process_now()
         self._shutdown_download_thread()
         return result == QDialog.DialogCode.Accepted
 
@@ -573,9 +617,11 @@ class StartupModelsSetupDialog(QDialog):
         QMessageBox.critical(
             self,
             "初回のみのモデル取得に失敗しました",
-            message,
+            f"{message}\n\n"
+            "インターネット接続とディスクの空き容量を確認して、もう一度起動してください。\n"
+            "続きからダウンロードします。",
         )
-        self.reject()
+        self.done(QDialog.DialogCode.Rejected)
 
     def _cleanup_worker(self) -> None:
         """スレッド終了後にワーカーと ``QThread`` を ``deleteLater`` する。

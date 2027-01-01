@@ -48,6 +48,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
+      # 画面（Qt）と録音（PortAudio）を使うテストに必要なライブラリ
+      - name: Install system libraries
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 libportaudio2
+
       - name: Lint (syntax errors / undefined or unused names)
         run: ruff check --select E9,F src tests scripts
 

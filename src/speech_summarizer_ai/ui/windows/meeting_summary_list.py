@@ -73,6 +73,10 @@ from speech_summarizer_ai.ui.theme import (
 from speech_summarizer_ai.ui.windows.meeting_detail import MeetingDetailWidget
 
 
+# 「文字起こし精度」の選択を保存する設定キー
+_STT_MODEL_KEY = "stt/model"
+
+
 def _summary_card_shadow_effect(
     parent: QWidget, lt: MeetingListTheme
 ) -> QGraphicsDropShadowEffect:
@@ -450,7 +454,11 @@ class _SummaryCard(QFrame):
         elif status == ProgressStatus.RECORDING:
             preview = "録音中です。クリックするとリアルタイムの文字起こしを表示します。"
         elif status == ProgressStatus.FAILED:
-            preview = "文字起こしは保存されています。「再要約」で要約をやり直せます。"
+            preview = (
+                "文字起こしは保存されています。「再要約」で要約をやり直せます。"
+                if item.summarized
+                else "音声を文字にできませんでした。マイクの接続と許可を確認してください。"
+            )
         if preview:
             summary_body = _SummaryPreviewLabel(
                 preview,
@@ -469,7 +477,7 @@ class _SummaryCard(QFrame):
         bottom.addWidget(date_label, 0, Qt.AlignmentFlag.AlignVCenter)
         bottom.addStretch(1)
 
-        if status == ProgressStatus.FAILED and on_retry is not None:
+        if status == ProgressStatus.FAILED and item.summarized and on_retry is not None:
             retry_btn = QPushButton("再要約")
             retry_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             retry_btn.setToolTip("この録音の文字起こしから、もう一度要約を作成します")
@@ -740,8 +748,11 @@ class MeetingSummaryListWindow(QMainWindow):
         for folder, label in config.STT_MODEL_OPTIONS:
             self._voice_combo.addItem(label, folder)
         _folders = [f for f, _ in config.STT_MODEL_OPTIONS]
+        _saved = str(self._settings.value(_STT_MODEL_KEY, "") or "")
         try:
-            _default_idx = _folders.index(config.STT_DEFAULT_MODEL)
+            _default_idx = _folders.index(
+                _saved if _saved in _folders else config.STT_DEFAULT_MODEL
+            )
         except ValueError:
             _default_idx = 0
         self._voice_combo.setCurrentIndex(_default_idx)
@@ -972,6 +983,7 @@ class MeetingSummaryListWindow(QMainWindow):
         Returns:
             None: :meth:`_sync_stt_folder_to_host` を呼ぶ。
         """
+        self._settings.setValue(_STT_MODEL_KEY, self._voice_combo.currentData())
         self._sync_stt_folder_to_host()
 
     def hide_header_record_button(self) -> None:

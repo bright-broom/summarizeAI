@@ -100,6 +100,10 @@ def stt_download_model_id(folder_name: str) -> str:
     return name
 
 
+# 取得が最後まで終わっていないことを示す目印ファイル。
+STT_DOWNLOAD_MARKER = ".download_incomplete"
+
+
 def is_stt_model_directory_ready(model_dir: Path) -> bool:
     """ローカルディレクトリに CTranslate2 の Whisper 重みがあるか（簡易チェック）。
 
@@ -107,6 +111,8 @@ def is_stt_model_directory_ready(model_dir: Path) -> bool:
         model_dir: 例 ``.../models/stt/base``。
 
     Returns:
-        bool: ``model.bin`` が存在すれば ``True``。
+        bool: ``model.bin`` が存在し、取得が途中で止まっていなければ ``True``。
     """
-    return model_dir.is_dir() and (model_dir / "model.bin").is_file()
+    return (model_dir / "model.bin").is_file() and not (
+        model_dir / STT_DOWNLOAD_MARKER
+    ).exists()

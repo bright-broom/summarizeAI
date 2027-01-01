@@ -22,6 +22,7 @@ from huggingface_hub.utils import filter_repo_objects
 
 from speech_summarizer_ai import settings as config
 from speech_summarizer_ai.stt.model_layout import (
+    STT_DOWNLOAD_MARKER,
     STT_STORAGE_FOLDER_NAMES,
     is_stt_model_directory_ready,
     stt_download_model_id,
@@ -787,6 +788,9 @@ def download_stt_model(
     repo_id = _repo_id_for_model_id(model_id)
     target = paths.stt_model_directory(project_root, folder_name)
     target.mkdir(parents=True, exist_ok=True)
+    # 本体（model.bin）だけ取れて辞書が無い状態を「取得済み」と誤判定しないための目印
+    marker = target / STT_DOWNLOAD_MARKER
+    marker.touch()
 
     api = HfApi()
     revision, ordered = _fetch_ordered_repo_files(api, repo_id)
@@ -803,6 +807,7 @@ def download_stt_model(
                 on_progress,
                 smooth_percent_steps=smooth_percent_steps,
             )
+            marker.unlink(missing_ok=True)
             return target
         except Exception as e:
             if attempt < _DOWNLOAD_OUTER_ATTEMPTS - 1 and (

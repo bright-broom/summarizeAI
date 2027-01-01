@@ -57,6 +57,18 @@ def mlx_weights_present(cache_dir: Path) -> bool:
     return any(p.stat().st_size > 1024 * 1024 for p in d.glob("*.safetensors"))
 
 
+def _dir_bytes(d: Path) -> int:
+    """フォルダ内の合計サイズ。取得中に一時ファイルが改名・削除されても失敗しない。"""
+    total = 0
+    for p in d.rglob("*"):
+        try:
+            if p.is_file():
+                total += p.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
 def _chunk(text: str) -> Any:
     """OpenAI 風ストリーミングチャンクを作る。"""
     delta = SimpleNamespace(content=text, role="assistant")
@@ -159,7 +171,10 @@ class _MlxModel:
         while t.is_alive():
             t.join(0.5)
             if progress and total > 0:
-                done = sum(p.stat().st_size for p in dest.rglob("*") if p.is_file())
+                try:
+                    done = _dir_bytes(dest)
+                except OSError:
+                    continue
                 progress(min(99.0, done * 100.0 / total))
         if err:
             raise err[0]

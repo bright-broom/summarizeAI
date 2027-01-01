@@ -14,4 +14,9 @@ huggingface-hub>=0.28.0
 httpx>=0.27
 tqdm>=4.66
 # Apple Silicon (M1〜) のみ。Intel Mac では自動的にスキップされ、Ollama 等の OpenAI 互換サーバーを使う。
-mlx-lm>=0.20; platform_machine == "arm64"
+# 版を固定する: mlx 0.33.0 は macOS 14 向けの配布が無く、build_mac_app.sh での差し替えに失敗する。
+# 上げるときは mlx と mlx-metal に macosx_14_0 の wheel があることを確認し、DMG のビルド（compat）を通す。
+mlx==0.32.4; platform_machine == "arm64"
+mlx-metal==0.32.4; platform_machine == "arm64"
+mlx-lm==0.32.2; platform_machine == "arm64"
+transformers==5.23.0; platform_machine == "arm64"

@@ -30,6 +30,7 @@ __all__ = [
     "header_meta_for_detail",
     "insert_meeting_for_recording",
     "list_meetings",
+    "recover_interrupted_meetings",
     "summary_preview_for_list_card",
     "update_meeting_progress_status",
     "update_meeting_summary",
@@ -146,6 +147,36 @@ def insert_meeting_for_recording(project_root: Path) -> int:
             (title, empty_summary, empty_pl, created, created, pst),
         )
         return int(cur.lastrowid)
+
+
+def recover_interrupted_meetings(project_root: Path) -> int:
+    """前回の終了・異常終了で「録音中」「要約中」のまま残った行を片付ける。
+
+    起動直後（録音も要約も動いていない時点）に 1 回だけ呼ぶ。文字起こしがあれば
+    ``failed``（一覧から再要約できる）、無ければ ``success`` にする。
+
+    Args:
+        project_root: プロジェクトルートディレクトリ。
+
+    Returns:
+        int: 更新した行数。
+    """
+    with connect(project_root) as conn:
+        cur = conn.execute(
+            """
+            UPDATE meetings
+            SET progress_status =
+                CASE WHEN TRIM(paragraph_list) IN ('', '[]') THEN ? ELSE ? END
+            WHERE progress_status IN (?, ?)
+            """,
+            (
+                ProgressStatus.SUCCESS.value,
+                ProgressStatus.FAILED.value,
+                ProgressStatus.RECORDING.value,
+                ProgressStatus.SUMMARIZING.value,
+            ),
+        )
+        return cur.rowcount
 
 
 def append_paragraph_line(

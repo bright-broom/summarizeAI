@@ -80,13 +80,19 @@ def pick_asset(assets: list[dict]) -> dict | None:
     return dmgs[0] if len(dmgs) == 1 else None
 
 
-def check_for_update(*, repo: str | None = None, client: httpx.Client | None = None) -> UpdateInfo | None:
+class UpdateCheckError(RuntimeError):
+    """更新の確認そのものができなかった（オフラインなど）。"""
+
+
+def check_for_update(
+    *, repo: str | None = None, client: httpx.Client | None = None, raise_errors: bool = False
+) -> UpdateInfo | None:
     """最新版を確認し、今より新しければ ``UpdateInfo`` を返す。
 
     ネットワーク障害やリリース未作成のときは ``None``（アプリの動作は止めない）。
 
     Raises:
-        なし（失敗は ``None`` とログで扱う）。
+        UpdateCheckError: ``raise_errors`` が真で、確認に失敗したとき（偽なら ``None`` とログ）。
     """
     repo = repo or config.UPDATE_RELEASES_REPO
     if not repo:
@@ -107,6 +113,8 @@ def check_for_update(*, repo: str | None = None, client: httpx.Client | None = N
         data = r.json()
     except Exception as e:  # noqa: BLE001
         print(f"[update] 確認に失敗: {type(e).__name__}: {e}", flush=True)
+        if raise_errors:
+            raise UpdateCheckError(str(e)) from e
         return None
     finally:
         if own:

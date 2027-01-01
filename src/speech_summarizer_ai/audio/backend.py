@@ -19,6 +19,11 @@ from speech_summarizer_ai import settings as config
 
 _pa_module = None
 
+# マイクの読み取りがこの秒数続けて失敗したら、外れた・使えなくなったとみなして録音を終える。
+_MIC_LOST_SECONDS = 3.0
+# 最初の音が届くまでは長めに待つ（初回のマイク許可ダイアログに答えている間は届かないことがある）。
+_MIC_FIRST_AUDIO_SECONDS = 60.0
+
 
 def _pyaudio() -> Any:
     """PyAudioWPatch（macOS では sounddevice 互換レイヤ）を遅延 import する。"""
@@ -287,6 +292,8 @@ def capture_loop(
     proc_thread = threading.Thread(target=processor, name="AudioProcessor", daemon=True)
     proc_thread.start()
 
+    failing_since: float | None = None
+    lost_after = _MIC_FIRST_AUDIO_SECONDS
     try:
         while not stop_event.is_set():
             try:
@@ -294,9 +301,16 @@ def capture_loop(
                     config.BLOCK_FRAMES, exception_on_overflow=False
                 )
             except Exception as e:  # noqa: BLE001
-                print(f"[audio] マイク読み取りエラー: {e}", file=sys.stderr, flush=True)
+                now = time.monotonic()
+                if failing_since is None:
+                    failing_since = now
+                    print(f"[audio] マイク読み取りエラー: {e}", file=sys.stderr, flush=True)
+                elif now - failing_since >= lost_after:
+                    raise RuntimeError(f"マイクからの入力が途切れました（{e}）") from e
                 time.sleep(0.005)
                 continue
+            failing_since = None
+            lost_after = _MIC_LOST_SECONDS
 
             l_bytes: bytes | None = None
             if loopback_stream is not None:
