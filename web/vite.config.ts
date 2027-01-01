@@ -13,5 +13,6 @@ const dropWasm: Plugin = {
 export default defineConfig({
   plugins: [react()],
   worker: { format: 'es', plugins: () => [dropWasm] },
-  build: { target: 'es2022' },
+  // 小さな書体ファイルを data: で埋め込むと CSP に止められるため、すべて別ファイルにする
+  build: { target: 'es2022', assetsInlineLimit: 0 },
 })

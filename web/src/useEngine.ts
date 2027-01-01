@@ -44,6 +44,7 @@ export function useEngine() {
   const [progress, setProgress] = useState<{ step: number; steps: number } | null>(null)
   const [notice, setNotice] = useState('')
   const [waiting, setWaiting] = useState(0)
+  const [hosts, setHosts] = useState<string[]>([])
   const worker = useRef<Worker | null>(null)
   const list = useRef<Meeting[]>([])
   const live = useRef<Recording | null>(null)
@@ -91,6 +92,7 @@ export function useEngine() {
           setDownload(data)
           break
         case 'ready':
+          setHosts((h) => [...new Set([...h, ...data.hosts])])
           setDownload(null)
           break
         case 'line':
@@ -166,7 +168,9 @@ export function useEngine() {
     void navigator.storage?.persist?.()
   }
 
-  const start = async (model: AsrModel, screen: boolean): Promise<string | null> => {
+  const level = useCallback(() => live.current?.level() ?? 0, [])
+
+  const start = async (model: AsrModel, screen: boolean, shown: (id: string) => void): Promise<void> => {
     setNotice('')
     try {
       let id = ''
@@ -190,30 +194,28 @@ export function useEngine() {
       }
       setPhase('recording')
       loadAsr(model)
-      return id
+      shown(id)
     } catch (e) {
       setNotice(micError(e))
-      return null
     }
   }
 
-  const openFile = async (model: AsrModel, file: File): Promise<string | null> => {
+  const openFile = async (model: AsrModel, file: File, shown: (id: string) => void): Promise<void> => {
     setNotice('')
     const m = begin(file.name.replace(/\.[^.]+$/, ''))
     setPhase('transcribing')
     loadAsr(model)
+    shown(m.id)
     try {
       const seconds = await readFile(file, feed(m.id))
       update(m.id, (x) => ({ ...x, seconds }))
       finish(m.id)
-      return m.id
     } catch {
       setNotice('この音声を開けませんでした。mp3、m4a、wav などの音声ファイルを選んでください。')
       list.current = list.current.filter((x) => x.id !== m.id)
       setMeetings(list.current)
       setPhase('idle')
       setActiveId(null)
-      return null
     }
   }
 
@@ -238,9 +240,11 @@ export function useEngine() {
 
   return {
     meetings, device, phase, activeId, download, progress, notice, waiting,
-    level: () => live.current?.level() ?? 0,
+    hosts, level,
     start, stop: () => stopRef.current(), openFile, remove, startSummary,
     rename: (id: string, title: string) => update(id, (m) => ({ ...m, title })),
     dismiss: () => setNotice(''),
   }
 }
+
+export type Engine = ReturnType<typeof useEngine>

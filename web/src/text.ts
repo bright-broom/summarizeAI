@@ -72,7 +72,7 @@ export function clock(sec: number): string {
 export const day = (ms: number) =>
   new Date(ms).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' })
 
-const summaryText = (s: Summary) => [s.overview, '', ...s.points.map((p) => `- ${p}`)].join('\n').trim()
+export const summaryText = (s: Summary) => [s.overview, '', ...s.points.map((p) => `- ${p}`)].join('\n').trim()
 
 export function toMarkdown(m: Meeting): string {
   const body = [`# ${m.title}`, '', new Date(m.createdAt).toLocaleString('ja-JP')]

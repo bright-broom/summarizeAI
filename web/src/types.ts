@@ -30,7 +30,7 @@ export type ToWorker =
 
 export type FromWorker =
   | { type: 'download'; what: 'asr' | 'llm'; loaded: number; total: number }
-  | { type: 'ready'; what: 'asr' | 'llm' }
+  | { type: 'ready'; what: 'asr' | 'llm'; hosts: string[] }
   | { type: 'line'; meetingId: string; line: Line }
   | { type: 'transcribed'; meetingId: string }
   | { type: 'summaryProgress'; meetingId: string; step: number; steps: number }

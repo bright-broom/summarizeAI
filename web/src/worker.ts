@@ -15,6 +15,11 @@ const LLM = { id: 'LiquidAI/LFM2.5-1.2B-JP-ONNX', revision: '26dcd28f768336eb3e8
 const post = (m: FromWorker) => self.postMessage(m)
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
+/** このワーカーが実際に通信した相手（画面の「通信した相手」に出す）。 */
+const hosts = () => [
+  ...new Set(performance.getEntriesByType('resource').flatMap((e) => (e.name.startsWith('http') ? [new URL(e.name).hostname] : []))),
+]
+
 function downloadReporter(what: 'asr' | 'llm') {
   const files = new Map<string, { loaded: number; total: number }>()
   let last = 0
@@ -59,7 +64,7 @@ async function ensureAsr() {
     progress_callback: downloadReporter('asr') as never,
   })) as AutomaticSpeechRecognitionPipeline
   asrKey = key
-  post({ type: 'ready', what: 'asr' })
+  post({ type: 'ready', what: 'asr', hosts: hosts() })
   return asr
 }
 
@@ -74,7 +79,7 @@ async function ensureLlm() {
     dtype: 'q4',
     progress_callback: downloadReporter('llm') as never,
   })) as TextGenerationPipeline
-  post({ type: 'ready', what: 'llm' })
+  post({ type: 'ready', what: 'llm', hosts: hosts() })
   return llm
 }
 

@@ -10,8 +10,10 @@
     "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
+    "@fontsource/line-seed-jp": "^6.0.2",
     "@huggingface/transformers": "^4.4.0",
     "react": "^19.3.1",
+    "react-aria-components": "^1.23.0",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
